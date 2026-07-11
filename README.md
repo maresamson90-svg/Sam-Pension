@@ -27,7 +27,6 @@ Ensure you have Python installed. Use a virtual environment:
 python -m venv venv
 # On Windows:
 .\venv\Scripts\activate
-source venv/Scripts/activate
 # On macOS/Linux:
 source venv/bin/activate
 ```
@@ -49,10 +48,16 @@ Open `.env` and configure your settings:
 - `DATABASE_URL`: By default, it uses a local SQLite database (`pension.db`).
 
 ### 4. Running the Bot
-To start the bot:
+You have two options to run the application:
 
+**Option A: Run only the Telegram bot**
 ```bash
 python bot.py
+```
+
+**Option B: Run the FastAPI server and the bot together (Recommended)**
+```bash
+uvicorn main:app --reload
 ```
 
 ## How to Use
@@ -80,3 +85,24 @@ Once authenticated, you will see the Admin Menu and can use these commands:
 
 - **Bot not responding?**
   Check your console logs. If you see a `TelegramNetworkError` or `Timeout`, it usually means Telegram's API (`api.telegram.org`) is blocked on your network. Try using a VPN. If the console is clear but the bot isn't responding, ensure that your `TELEGRAM_BOT_TOKEN` is correct.
+
+## Deployment (Railway)
+
+This application is ready to be deployed on [Railway](https://railway.app/). Follow these steps for a successful deployment:
+
+1. **Create a PostgreSQL Database**: 
+   Since Railway uses an ephemeral filesystem, the default SQLite database (`pension.db`) will be reset on every deployment. You must provision a PostgreSQL database in your Railway project.
+2. **Environment Variables**:
+   Add the following variables to your Railway service:
+   - `TELEGRAM_BOT_TOKEN`: Your bot token
+   - `ADMIN_PASSWORD`: Your admin password
+   - `ADMIN_TELEGRAM_ID`: Your Telegram ID
+   - `DATABASE_URL`: Reference the `DATABASE_URL` from your Railway PostgreSQL service. *(Note: The code automatically converts Railway's `postgresql://` URLs to `postgresql+asyncpg://` which is required for async database operations).*
+3. **Custom Start Command**:
+   In your Railway app settings under the **Deploy** section, set the **Custom Start Command** to:
+   ```bash
+   uvicorn main:app --host 0.0.0.0 --port $PORT
+   ```
+   Railway will automatically assign the `$PORT` variable and expose your API endpoints.
+4. **Deploy**:
+   Link your GitHub repository to Railway, and it will automatically build and deploy your application using Python.

@@ -2,6 +2,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from models import Room, BookingRequest
 import schemas
+import datetime
 
 async def get_rooms(db: AsyncSession):
     result = await db.execute(select(Room))
@@ -82,7 +83,8 @@ async def create_booking_request(
     check_out_date: str = None,
     total_price: float = 0.0,
     check_in_abs: int = None,
-    check_out_abs: int = None
+    check_out_abs: int = None,
+    status: str = "pending"
 ):
     db_request = BookingRequest(
         user_name=user_name,
@@ -94,11 +96,22 @@ async def create_booking_request(
         check_out_date=check_out_date,
         total_price=total_price,
         check_in_abs=check_in_abs,
-        check_out_abs=check_out_abs
+        check_out_abs=check_out_abs,
+        status=status
     )
     db.add(db_request)
     await db.commit()
     await db.refresh(db_request)
+    return db_request
+
+async def update_booking_with_receipt(db: AsyncSession, request_id: int, receipt: str, status: str):
+    result = await db.execute(select(BookingRequest).where(BookingRequest.id == request_id))
+    db_request = result.scalars().first()
+    if db_request:
+        db_request.payment_receipt = receipt
+        db_request.status = status
+        await db.commit()
+        await db.refresh(db_request)
     return db_request
 
 async def update_booking_status(db: AsyncSession, request_id: int, status: str):
@@ -115,11 +128,16 @@ async def get_available_rooms(db: AsyncSession, in_abs: int, out_abs: int):
     result_rooms = await db.execute(select(Room))
     all_rooms = result_rooms.scalars().all()
     
+    thirty_mins_ago = datetime.datetime.utcnow() - datetime.timedelta(minutes=30)
+    
     # Fetch overlapping bookings
     result_bookings = await db.execute(
         select(BookingRequest)
         .where(
-            (BookingRequest.status.in_(["pending", "confirmed"])) &
+            (
+                BookingRequest.status.in_(["pending", "confirmed"]) |
+                ((BookingRequest.status == "pending_payment") & (BookingRequest.created_at >= thirty_mins_ago))
+            ) &
             (BookingRequest.check_in_abs < out_abs) &
             (BookingRequest.check_out_abs > in_abs)
         )

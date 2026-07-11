@@ -393,6 +393,9 @@ async def process_phone(message: types.Message, state: FSMContext):
     room_id = data.get("room_id")
     duration = data.get("duration")
     
+    in_date = f"{utils.MONTHS_AMHARIC[data['in_month']-1]} {data['in_day']}, {data['in_year']}"
+    out_date = f"+ {duration} ቀናት (days)"
+    
     async with AsyncSessionLocal() as db:
         room = await crud.get_room(db, room_id)
         if not room:
@@ -403,6 +406,15 @@ async def process_phone(message: types.Message, state: FSMContext):
         active_price = room.dynamic_price if room.dynamic_price else room.weekday_price
         total_price = active_price * duration
         await state.update_data(total_price=total_price)
+        
+        user_name = message.from_user.full_name
+        telegram_id = str(message.from_user.id)
+        
+        req = await crud.create_booking_request(
+            db, user_name, telegram_id, room_id, phone, None, in_date, out_date, total_price,
+            data['in_abs'], data['out_abs'], status="pending_payment"
+        )
+        await state.update_data(request_id=req.id)
         
         price_type_text = "⚡ Dynamic Price" if room.dynamic_price else "💰 Fixed Price"
         
@@ -425,18 +437,22 @@ async def process_receipt(message: types.Message, state: FSMContext):
     room_id = data["room_id"]
     phone = data["phone"]
     total_price = data["total_price"]
+    request_id = data.get("request_id")
     
     in_date = f"{utils.MONTHS_AMHARIC[data['in_month']-1]} {data['in_day']}, {data['in_year']}"
     out_date = f"+ {data['duration']} ቀናት (days)"
     
     async with AsyncSessionLocal() as db:
         user_name = message.from_user.full_name
-        telegram_id = str(message.from_user.id)
         
-        await crud.create_booking_request(
-            db, user_name, telegram_id, room_id, phone, receipt, in_date, out_date, total_price,
-            data['in_abs'], data['out_abs']
-        )
+        if request_id:
+            new_req = await crud.update_booking_with_receipt(db, request_id, receipt, "pending")
+        else:
+            telegram_id = str(message.from_user.id)
+            new_req = await crud.create_booking_request(
+                db, user_name, telegram_id, room_id, phone, receipt, in_date, out_date, total_price,
+                data['in_abs'], data['out_abs']
+            )
         
         await message.answer(
             "✅ ጥያቄዎ እና ክፍያዎ ተቀብለናል። አድሚን ሲያረጋግጥ መልእክት ይደርስዎታል።\n"
@@ -444,11 +460,9 @@ async def process_receipt(message: types.Message, state: FSMContext):
         )
         
         # Auto-notify admin
-        if ADMIN_TELEGRAM_ID:
+        if ADMIN_TELEGRAM_ID and new_req:
             try:
                 room = await crud.get_room(db, room_id)
-                booking_reqs = await crud.get_booking_requests(db)
-                new_req = booking_reqs[0]  # most recent
                 
                 admin_text = (
                     f"🔔 **አዲስ የቦታ ጥያቄ (New Booking Request)**\n\n"
