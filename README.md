@@ -76,10 +76,10 @@ To access the admin panel, send:
 Once authenticated, you will see the Admin Menu and can use these commands:
 - **➕ ክፍል ጨምር (Add Room)**: Add a new room with a description and fixed price.
 - **📋 የተጠየቁ (View Requests)**: View pending booking requests.
-- **`/checkout [room_id]`**: Manually set an occupied room back to "free".
+- **`/block [room_id] [year] [month] [day] [duration]`**: Block a room for specific dates (e.g., for walk-in guests or maintenance).
+- **`/unblock [block_id]`**: Unblock a previously blocked room.
 - **`/setfixedprice [room_id] [price]`**: Permanently change a room's base fixed price.
-- **`/setprice [room_id] [price]`**: Apply a temporary dynamic price to a room.
-- **`/clearprice [room_id]`**: Remove dynamic pricing and revert the room to its fixed price.
+- **`/setprice [room_id] [price] [year] [month] [day] [duration]`**: Apply a temporary dynamic price to a room for specific dates.
 
 ## Troubleshooting
 

@@ -1,6 +1,6 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from models import Room, BookingRequest
+from models import Room, BookingRequest, RoomBlock, RoomDynamicPrice
 import schemas
 import datetime
 
@@ -36,14 +36,6 @@ async def update_room_status(db: AsyncSession, room_id: int, status: str):
         await db.refresh(db_room)
     return db_room
 
-async def set_dynamic_price(db: AsyncSession, room_id: int, price: float):
-    db_room = await get_room(db, room_id)
-    if db_room:
-        db_room.dynamic_price = price
-        await db.commit()
-        await db.refresh(db_room)
-    return db_room
-
 async def set_fixed_price(db: AsyncSession, room_id: int, price: float):
     db_room = await get_room(db, room_id)
     if db_room:
@@ -52,13 +44,55 @@ async def set_fixed_price(db: AsyncSession, room_id: int, price: float):
         await db.refresh(db_room)
     return db_room
 
-async def clear_dynamic_price(db: AsyncSession, room_id: int):
-    db_room = await get_room(db, room_id)
-    if db_room:
-        db_room.dynamic_price = None
+async def create_room_block(db: AsyncSession, room_id: int, start_abs: int, end_abs: int, reason: str = None):
+    block = RoomBlock(room_id=room_id, start_abs=start_abs, end_abs=end_abs, reason=reason)
+    db.add(block)
+    await db.commit()
+    await db.refresh(block)
+    return block
+
+async def delete_room_block(db: AsyncSession, block_id: int):
+    result = await db.execute(select(RoomBlock).where(RoomBlock.id == block_id))
+    block = result.scalars().first()
+    if block:
+        await db.delete(block)
         await db.commit()
-        await db.refresh(db_room)
-    return db_room
+        return True
+    return False
+
+async def create_dynamic_price(db: AsyncSession, room_id: int, start_abs: int, end_abs: int, price: float):
+    dyn_price = RoomDynamicPrice(room_id=room_id, start_abs=start_abs, end_abs=end_abs, price=price)
+    db.add(dyn_price)
+    await db.commit()
+    await db.refresh(dyn_price)
+    return dyn_price
+
+async def calculate_room_price(db: AsyncSession, room: Room, start_abs: int, duration: int):
+    total_price = 0.0
+    end_abs = start_abs + duration
+    
+    result = await db.execute(
+        select(RoomDynamicPrice)
+        .where(
+            (RoomDynamicPrice.room_id == room.id) &
+            (RoomDynamicPrice.start_abs < end_abs) &
+            (RoomDynamicPrice.end_abs > start_abs)
+        )
+    )
+    dyn_prices = result.scalars().all()
+    
+    price_map = {}
+    for dp in dyn_prices:
+        for day in range(dp.start_abs, dp.end_abs):
+            price_map[day] = dp.price
+            
+    for day in range(start_abs, end_abs):
+        if day in price_map:
+            total_price += price_map[day]
+        else:
+            total_price += room.weekday_price
+            
+    return total_price
 
 async def delete_room(db: AsyncSession, room_id: int):
     db_room = await get_room(db, room_id)
@@ -144,7 +178,19 @@ async def get_available_rooms(db: AsyncSession, in_abs: int, out_abs: int):
     )
     overlapping_bookings = result_bookings.scalars().all()
     
-    booked_room_ids = {b.room_id for b in overlapping_bookings}
+    # Fetch overlapping room blocks
+    result_blocks = await db.execute(
+        select(RoomBlock)
+        .where(
+            (RoomBlock.start_abs < out_abs) &
+            (RoomBlock.end_abs > in_abs)
+        )
+    )
+    overlapping_blocks = result_blocks.scalars().all()
     
-    available_rooms = [r for r in all_rooms if r.id not in booked_room_ids]
+    booked_room_ids = {b.room_id for b in overlapping_bookings}
+    blocked_room_ids = {b.room_id for b in overlapping_blocks}
+    unavailable_ids = booked_room_ids.union(blocked_room_ids)
+    
+    available_rooms = [r for r in all_rooms if r.id not in unavailable_ids]
     return available_rooms

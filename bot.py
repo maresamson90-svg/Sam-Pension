@@ -184,22 +184,42 @@ async def process_admin_action(callback: types.CallbackQuery):
 @dp.message(F.text == "🚪 ክፍሎችን አስተካክል (Manage Rooms)")
 async def admin_manage_rooms(message: types.Message):
     if not is_admin(message.from_user.id): return
-    await message.answer("ክፍልን ክፍት ለማድረግ ይህን ትዕዛዝ ይጠቀሙ:\n`/checkout [ክፍል ቁጥር]`\n\n(To set an occupied room to Free, use: `/checkout [room_id]`)", parse_mode=ParseMode.MARKDOWN)
+    await message.answer("ክፍልን ለመዝጋት ይህን ይጠቀሙ:\n`/block [ክፍል ቁጥር] [ዓ.ም] [ወር] [ቀን] [ለስንት ቀን]`\n\nክፍልን ለመክፈት:\n`/unblock [block_id]`\n\n(To block: `/block [room_id] [year] [month] [day] [duration]`)", parse_mode=ParseMode.MARKDOWN)
 
-@dp.message(Command("checkout"))
-async def admin_checkout(message: types.Message):
+@dp.message(Command("block"))
+async def admin_block(message: types.Message):
+    if not is_admin(message.from_user.id): return
+    parts = message.text.split()
+    if len(parts) < 6:
+        await message.answer("አጠቃቀም: `/block [room_id] [year] [month] [day] [duration]`", parse_mode=ParseMode.MARKDOWN)
+        return
+    try:
+        room_id, year, month, day, duration = map(int, parts[1:6])
+        start_abs = utils.ethiopian_to_days(year, month, day)
+        end_abs = start_abs + duration
+        async with AsyncSessionLocal() as db:
+            block = await crud.create_room_block(db, room_id, start_abs, end_abs, "Admin Block")
+            await message.answer(f"✅ ክፍል {room_id} ታግዷል። (Block ID: {block.id})")
+    except Exception as e:
+        await message.answer(f"የተሳሳተ መረጃ (Invalid input): {e}")
+
+@dp.message(Command("unblock"))
+async def admin_unblock(message: types.Message):
     if not is_admin(message.from_user.id): return
     parts = message.text.split()
     if len(parts) < 2:
-        await message.answer("እባክዎ የክፍል ቁጥር ያስገቡ: `/checkout [room_id]`", parse_mode=ParseMode.MARKDOWN)
+        await message.answer("አጠቃቀም: `/unblock [block_id]`", parse_mode=ParseMode.MARKDOWN)
         return
     try:
-        room_id = int(parts[1])
+        block_id = int(parts[1])
         async with AsyncSessionLocal() as db:
-            await crud.update_room_status(db, room_id, "free")
-            await message.answer(f"ክፍል {room_id} አሁን ክፍት ነው (Room {room_id} is now free).")
+            success = await crud.delete_room_block(db, block_id)
+            if success:
+                await message.answer(f"✅ Block {block_id} ተነስቷል።")
+            else:
+                await message.answer("Block አልተገኘም።")
     except Exception:
-        await message.answer("የተሳሳተ የክፍል ቁጥር (Invalid room ID).")
+        await message.answer("የተሳሳተ መረጃ።")
 
 @dp.message(F.text == "🛏️ ክፍሎች (Rooms)")
 async def rooms_handler(message: types.Message, state: FSMContext):
@@ -212,35 +232,30 @@ async def rooms_handler(message: types.Message, state: FSMContext):
         return
         
     for r in rooms:
-        status_map = {"free": "🟢 ክፍት (Free)", "pending": "🟡 በጥበቃ ላይ (Pending)", "occupied": "🔴 የተያዘ (Occupied)"}
-        status_text = status_map.get(r.status, r.status)
         text = f"▪️ **{r.name_am}** (ID: {r.id})\n"
         if r.description_am:
             text += f"   መግለጫ: {r.description_am}\n"
         
-        active_price = r.dynamic_price if r.dynamic_price else r.weekday_price
-        price_display = f"{active_price} ETB"
-        if r.dynamic_price:
-            price_display += f" (⚡ Dynamic, Fixed: {r.weekday_price})"
-            
-        text += f"   💰 ዋጋ: {price_display}/ቀን\n"
-        text += f"   ሁኔታ: {status_text}\n\n"
+        text += f"   💰 ዋጋ (Base Price): {r.weekday_price} ETB/ቀን\n\n"
         await message.answer(text, parse_mode=ParseMode.MARKDOWN)
 
 @dp.message(Command("setprice"))
 async def admin_setprice(message: types.Message):
     if not is_admin(message.from_user.id): return
     parts = message.text.split()
-    if len(parts) < 3:
-        await message.answer("እባክዎ ትክክለኛ አጠቃቀም ይጠቀሙ: `/setprice [room_id] [price]`", parse_mode=ParseMode.MARKDOWN)
+    if len(parts) < 7:
+        await message.answer("አጠቃቀም: `/setprice [room_id] [price] [year] [month] [day] [duration]`", parse_mode=ParseMode.MARKDOWN)
         return
     try:
         room_id = int(parts[1])
         price = float(parts[2])
+        year, month, day, duration = map(int, parts[3:7])
+        start_abs = utils.ethiopian_to_days(year, month, day)
+        end_abs = start_abs + duration
         async with AsyncSessionLocal() as db:
-            await crud.set_dynamic_price(db, room_id, price)
+            await crud.create_dynamic_price(db, room_id, start_abs, end_abs, price)
             await message.answer(f"✅ ክፍል {room_id} ⚡ Dynamic ዋጋ ወደ {price} ETB ተቀይሯል።")
-    except Exception:
+    except Exception as e:
         await message.answer("የተሳሳተ መረጃ (Invalid input).")
 
 @dp.message(Command("setfixedprice"))
@@ -261,18 +276,7 @@ async def admin_setfixedprice(message: types.Message):
 
 @dp.message(Command("clearprice"))
 async def admin_clearprice(message: types.Message):
-    if not is_admin(message.from_user.id): return
-    parts = message.text.split()
-    if len(parts) < 2:
-        await message.answer("እባክዎ ትክክለኛ አጠቃቀም ይጠቀሙ: `/clearprice [room_id]`", parse_mode=ParseMode.MARKDOWN)
-        return
-    try:
-        room_id = int(parts[1])
-        async with AsyncSessionLocal() as db:
-            await crud.clear_dynamic_price(db, room_id)
-            await message.answer(f"✅ ክፍል {room_id} ዋጋ ወደ መደበኛ ተመልሷል።")
-    except Exception:
-        await message.answer("የተሳሳተ መረጃ (Invalid input).")
+    await message.answer("ይህ ትዕዛዝ ቀርቷል። ዋጋ በጊዜያዊነት ስለሚቀናበር በራሱ ይጠፋል። (This command is deprecated. Dynamic prices are date-bound and expire automatically.)")
 
 
 @dp.message(F.text == "📍 አድራሻ (Location)")
@@ -363,8 +367,10 @@ async def process_duration(callback: types.CallbackQuery, state: FSMContext):
         
     builder = InlineKeyboardBuilder()
     for r in available_rooms:
+        total_price = await crud.calculate_room_price(db, r, in_abs, duration)
+        avg_price = total_price / duration
         builder.button(
-            text=f"🟢 {r.name_am} ({r.weekday_price} ETB)",
+            text=f"🟢 {r.name_am} (~{avg_price:.0f} ETB/ቀን)",
             callback_data=f"book_{r.id}"
         )
     builder.adjust(2)
@@ -403,8 +409,7 @@ async def process_phone(message: types.Message, state: FSMContext):
             await state.clear()
             return
             
-        active_price = room.dynamic_price if room.dynamic_price else room.weekday_price
-        total_price = active_price * duration
+        total_price = await crud.calculate_room_price(db, room, data['in_abs'], duration)
         await state.update_data(total_price=total_price)
         
         user_name = message.from_user.full_name
@@ -416,14 +421,12 @@ async def process_phone(message: types.Message, state: FSMContext):
         )
         await state.update_data(request_id=req.id)
         
-        price_type_text = "⚡ Dynamic Price" if room.dynamic_price else "💰 Fixed Price"
-        
         payment_info = (
             "እባክዎ ለክፍያ ይህን የባንክ ሂሳብ ይጠቀሙ:\n"
             "**Commercial Bank of Ethiopia (CBE)**\n"
             "Account: `1000174738533`\n"
             "Name: Samson mare Gollo\n\n"
-            f"🗓 {price_type_text}: {duration} ቀናት × {active_price} = **{total_price} ETB**\n\n"
+            f"🗓 ቆይታ: {duration} ቀናት | ድምር: **{total_price} ETB**\n\n"
             "ክፍያዎን ከፈፀሙ በኋላ፣ እባክዎ የዝውውሩን ስክሪንሾት (Screenshot) ወይም የግብይት ቁጥሩን (Transaction ID) እዚህ ይላኩ:"
         )
         await message.answer(payment_info, parse_mode=ParseMode.MARKDOWN)

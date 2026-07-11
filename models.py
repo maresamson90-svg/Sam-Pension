@@ -9,8 +9,25 @@ class Room(Base):
     name_am = Column(String, index=True) 
     description_am = Column(Text, nullable=True) 
     weekday_price = Column(Float, default=0.0)  # base fixed price
-    dynamic_price = Column(Float, nullable=True)  # optional override price
     status = Column(String, default="free") # free, pending, occupied
+
+class RoomBlock(Base):
+    __tablename__ = "room_blocks"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    room_id = Column(Integer, index=True)
+    start_abs = Column(Integer, index=True)
+    end_abs = Column(Integer, index=True)
+    reason = Column(String, nullable=True)
+
+class RoomDynamicPrice(Base):
+    __tablename__ = "room_dynamic_prices"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    room_id = Column(Integer, index=True)
+    start_abs = Column(Integer, index=True)
+    end_abs = Column(Integer, index=True)
+    price = Column(Float)
 
 class BookingRequest(Base):
     __tablename__ = "booking_requests"
