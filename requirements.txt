@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+sqlalchemy
+aiosqlite
+asyncpg
+python-dotenv
+aiogram>=3.3.0
+jinja2
+pydantic
+pydantic-settings
